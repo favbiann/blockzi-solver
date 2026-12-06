@@ -3,6 +3,7 @@ package com.blockzi.solver
 import android.app.*
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.*
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -15,6 +16,7 @@ import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.Toast
 import kotlin.concurrent.thread
 import kotlin.math.max
 import kotlin.math.min
@@ -22,7 +24,7 @@ import kotlin.math.roundToInt
 
 class FloatingSolverService : Service() {
     private lateinit var windowManager: WindowManager
-    private lateinit var floatBtn: Button
+    private var floatBtn: Button? = null
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
@@ -38,17 +40,27 @@ class FloatingSolverService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForegroundNotification()
-        setupFloatingButton()
-        val resultCode = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
-        val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra("DATA", Intent::class.java)
-        else @Suppress("DEPRECATION") intent?.getParcelableExtra("DATA")
+        try {
+            startForegroundNotification()
+            setupFloatingButton()
 
-        if (resultCode == Activity.RESULT_OK && data != null) {
-            val pm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjection = pm.getMediaProjection(resultCode, data)
-            setupVirtualDisplay()
-            startSolverLoop()
+            val resultCode = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
+            val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra("DATA", Intent::class.java)
+            else @Suppress("DEPRECATION") intent?.getParcelableExtra("DATA")
+
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                val pm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                mediaProjection = pm.getMediaProjection(resultCode, data)
+                mediaProjection?.registerCallback(object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        isRunning = false
+                    }
+                }, null)
+                setupVirtualDisplay()
+                startSolverLoop()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Error Service: ${e.message}", Toast.LENGTH_LONG).show()
         }
         return START_NOT_STICKY
     }
@@ -58,14 +70,20 @@ class FloatingSolverService : Service() {
         val channel = NotificationChannel(channelId, "Blockzi Solver", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         val notif = Notification.Builder(this, channelId)
-            .setContentTitle("Blockzi Solver Siap")
+            .setContentTitle("Blockzi Solver Aktif")
             .setContentText("Tekan tombol START di layar game")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .build()
-        startForeground(1, notif)
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(1, notif)
+        }
     }
 
     private fun setupFloatingButton() {
+        if (floatBtn != null) return
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION") windowManager.defaultDisplay.getRealMetrics(metrics)
@@ -85,7 +103,7 @@ class FloatingSolverService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 20; y = 260 }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = 260 }
         windowManager.addView(floatBtn, params)
     }
 
@@ -261,7 +279,7 @@ class FloatingSolverService : Service() {
 
     override fun onDestroy() {
         serviceAlive = false; isRunning = false
-        try { windowManager.removeView(floatBtn) } catch (_: Exception) {}
+        try { floatBtn?.let { windowManager.removeView(it) } } catch (_: Exception) {}
         virtualDisplay?.release(); mediaProjection?.stop()
         super.onDestroy()
     }
