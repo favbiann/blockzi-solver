@@ -1,4 +1,4 @@
-﻿package com.blockzi.solver
+package com.blockzi.solver
 
 import android.app.*
 import android.content.Context
@@ -119,37 +119,49 @@ class FloatingSolverService : Service() {
     private fun startSolverLoop() {
         thread(start = true) {
             while (serviceAlive) {
-                if (!isRunning) { Thread.sleep(250); continue }
-                val bmp = grabBitmap() ?: run { Thread.sleep(150); continue }
+                if (!isRunning) {
+                    Thread.sleep(250)
+                } else {
+                    val bmp = grabBitmap()
+                    if (bmp == null) {
+                        Thread.sleep(150)
+                    } else {
+                        val left = screenW * 0.019f
+                        val right = screenW * 0.981f
+                        val cellSize = (right - left) / 8f
+                        val top = screenH * 0.228f
 
-                val left = screenW * 0.019f; val right = screenW * 0.981f
-                val cellSize = (right - left) / 8f; val top = screenH * 0.228f
+                        val grid = Array(8) { IntArray(8) }
+                        for (r in 0 until 8) for (c in 0 until 8) {
+                            val cx = (left + (c + 0.5f) * cellSize).roundToInt().coerceIn(0, screenW - 1)
+                            val cy = (top + (r + 0.5f) * cellSize).roundToInt().coerceIn(0, screenH - 1)
+                            grid[r][c] = if (isBlockPixel(bmp.getPixel(cx, cy))) 1 else 0
+                        }
 
-                val grid = Array(8) { IntArray(8) }
-                for (r in 0 until 8) for (c in 0 until 8) {
-                    val cx = (left + (c + 0.5f) * cellSize).roundToInt().coerceIn(0, screenW - 1)
-                    val cy = (top + (r + 0.5f) * cellSize).roundToInt().coerceIn(0, screenH - 1)
-                    grid[r][c] = if (isBlockPixel(bmp.getPixel(cx, cy))) 1 else 0
-                }
-
-                val pieces = readDockPieces(bmp, cellSize)
-                bmp.recycle()
-                if (pieces.isEmpty()) { Thread.sleep(300); continue }
-
-                val plan = findBestSequence(grid, pieces)
-                if (plan.isNullOrEmpty()) { Thread.sleep(800); continue }
-
-                val acc = BlockziAccessibilityService.instance
-                if (acc != null) {
-                    for (step in plan) {
-                        if (!isRunning) break
-                        val targetX = left + (step.c + step.piece.cols / 2f) * cellSize
-                        val targetY = top + (step.r + step.piece.rows / 2f) * cellSize + cellSize * 1.25f
-                        acc.dragPiece(step.piece.startX, step.piece.startY, targetX, targetY)
-                        Thread.sleep(320)
+                        val pieces = readDockPieces(bmp, cellSize)
+                        bmp.recycle()
+                        if (pieces.isEmpty()) {
+                            Thread.sleep(300)
+                        } else {
+                            val plan = findBestSequence(grid, pieces)
+                            if (plan.isNullOrEmpty()) {
+                                Thread.sleep(800)
+                            } else {
+                                val acc = BlockziAccessibilityService.instance
+                                if (acc != null) {
+                                    for (step in plan) {
+                                        if (!isRunning) break
+                                        val targetX = left + (step.c + step.piece.cols / 2f) * cellSize
+                                        val targetY = top + (step.r + step.piece.rows / 2f) * cellSize + cellSize * 1.25f
+                                        acc.dragPiece(step.piece.startX, step.piece.startY, targetX, targetY)
+                                        Thread.sleep(320)
+                                    }
+                                }
+                                Thread.sleep(350)
+                            }
+                        }
                     }
                 }
-                Thread.sleep(350)
             }
         }
     }
